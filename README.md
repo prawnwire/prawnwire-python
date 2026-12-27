@@ -90,6 +90,34 @@ for user_email, result in zip(user_emails, results):
         print(user_email, result["error_code"], result["message"])
 ```
 
+## Send with a template
+
+Write a template once, then send it with the values for each message.
+
+```python
+prawnwire.templates.create(
+    name="Receipt",
+    alias="receipt",
+    subject="Receipt {{receipt_id}}",
+    html_body="<p>Hi {{name}}, thanks for your order.</p>",
+)
+
+result = prawnwire.emails.send_with_template(
+    from_="Northwind <billing@example.com>",
+    to="ada@example.com",
+    template_alias="receipt",  # or template_id=7
+    template_model={"name": "Ada", "receipt_id": "R-7"},
+)
+print(result["message_id"])
+```
+
+`send_with_template` takes the arguments of `send` except `subject`, `html` and `text`, plus `template_id` or `template_alias` and
+`template_model`. The keys of `template_model` are yours and are never renamed. A value the template writes outside any section is
+required: leave it out and the call raises `PrawnwireError` with code `1120`. `send_batch_with_templates(messages)` sends up to 500
+and returns one result per message, like `send_batch`. `AsyncPrawnwire` has the same methods.
+
+`templates.list`, `get`, `edit`, `delete`, `stats` and `validate` manage templates and need the `templates` scope.
+
 ## Other methods
 
 | Call | Does | Key scope |
@@ -107,6 +135,30 @@ for user_email, result in zip(user_emails, results):
 
 Date arguments take a `datetime` (written as UTC ISO 8601; a naive one is read as local time) or a string, which
 is sent unchanged. In `contacts.upsert`, leave `name` out to keep it, or pass `name=None` to send `null`.
+
+## Events, audiences and campaigns
+
+The rest of the Newsletters API has one attribute each, on both clients. Arguments and results use snake_case. Documents you write
+(`blocks`, `steps`, `criteria`, `fields`, `properties`) keep their own names. A call returns the object the API sent, without its `data` wrapper.
+
+| Attribute | Methods |
+|---|---|
+| `events` | `send`, `batch`, `names`, `declare` |
+| `contacts` | `batch`, `delete`, `suppression`, `suppression_remove`, plus the methods above; a contact is also found by `user_id` |
+| `lists`, `fields` | `get`, `create`, `update`, `delete`, `set_footer`; `fields.create`, `fields.delete` |
+| `segments`, `forms`, `goals` | `list`, `create`, `update`, `delete`; `segments.count` |
+| `folders` | `list`, `create`, `rename`, `delete`, `move` |
+| `campaigns` | `list`, `create`, `get`, `update`, `duplicate`, `submit`, `schedule`, `pause`, `resume`, `cancel`, `report`, `attach_goal` |
+| `flows` | `list`, `create`, `get`, `update`, `duplicate`, `turn_on`, `turn_off`, `pause`, `resume`, `stop`, `backfill`, `report` |
+| `newsletters` | `render`, `check`, `test` |
+| `themes`, `footers`, `components`, `assets` | `list`, `create`, `update`, `delete`, plus `set_default`, `get` and `upload` where they apply |
+| `sending_addresses` | `list` |
+| `suppressions` | `settings`, `update_settings` |
+
+```python
+prawnwire.events.send(name="plan_upgraded", user_id="usr_42", properties={"plan": "pro"}, idempotency_key="evt-1")
+campaign = prawnwire.campaigns.get(campaign_id)
+```
 
 ## Agent mailboxes
 

@@ -68,7 +68,33 @@ FLATTENED = {
 }
 
 #: Objects holding the caller's own data: their keys are never renamed.
-USER_DATA = {"metadata", "fields", "headers"}
+USER_DATA = {
+    "metadata",
+    "fields",
+    "headers",
+    "properties",
+    "templateModel",
+    "testRenderModel",
+    "suggestedTemplateModel",
+    "blocks",
+    "trigger",
+    "config",
+    "scope",
+    "criteria",
+    "rule",
+    "style",
+    "listBlocks",
+    "allBlocks",
+    "goal",
+    "lanes",
+    "steps",
+    "lists",
+    "event",
+    "email",
+}
+
+#: The batch operations take their one array argument itself.
+BATCH_KEYS = ("contacts", "events", "messages")
 
 EXECUTED: dict[str, set[str]] = {mode: set() for mode in MODES}
 
@@ -99,7 +125,7 @@ def to_python(value: Any) -> Any:
 def to_neutral(value: Any) -> Any:
     """An SDK result as neutral JSON: camelCase keys, metadata and contact fields untouched."""
     if isinstance(value, dict):
-        return {camel(k): (v if k in USER_DATA else to_neutral(v)) for k, v in value.items()}
+        return {camel(k): (v if camel(k) in USER_DATA else to_neutral(v)) for k, v in value.items()}
     if isinstance(value, list):
         return [to_neutral(v) for v in value]
     return value
@@ -111,7 +137,10 @@ def arguments(case: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
     flattened = FLATTENED.get(operation)
     if flattened and flattened in inputs:
         inputs.update(inputs.pop(flattened))
-    positional = [inputs.pop(name) for name in POSITIONAL.get(operation, ())]
+    names = [snake(name) for name in case["pathParams"]] if "pathParams" in case else POSITIONAL.get(operation, ())
+    positional = [inputs.pop(name) for name in names]
+    if "pathParams" in case and len(inputs) == 1 and next(iter(inputs)) in BATCH_KEYS:
+        positional.append(inputs.pop(next(iter(inputs))))
     return positional, inputs
 
 

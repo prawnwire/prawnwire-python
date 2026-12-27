@@ -30,6 +30,7 @@ class Call(Generic[T]):
     query: dict[str, str] | None = None
     #: ``None`` sends no body at all. An empty dict sends ``{}``.
     body: Any = None
+    headers: dict[str, str] | None = None
 
 
 # --- Encoding the request -----------------------------------------------------------------------------------
@@ -64,6 +65,33 @@ def _query(params: Mapping[str, str | int | datetime | None]) -> dict[str, str]:
             continue
         out[name] = _utc(value) if isinstance(value, datetime) else str(value)
     return out
+
+
+def query(params: Mapping[str, str | int | datetime | None]) -> dict[str, str]:
+    """The query (or header) parameters the caller set, under their wire names."""
+    return _query(params)
+
+
+def only(params: Mapping[str, Any]) -> dict[str, Any]:
+    """A body of the arguments the caller gave. ``UNSET`` is left out; ``None`` is sent as ``null``."""
+    return {name: value for name, value in params.items() if not isinstance(value, t.Unset)}
+
+
+def maybe(params: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Like :func:`only`, but no body at all when the caller gave nothing."""
+    return only(params) or None
+
+
+def generic(
+    method: str,
+    path: str,
+    *,
+    query: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
+    body: Any = None,
+) -> Call[Any]:
+    """A call under the shared naming rules: snake_case in, snake_case out, a lone ``data`` unwrapped."""
+    return Call(method, path, _generic, query=query or None, body=body, headers=headers or None)
 
 
 def _set(params: Mapping[str, Any]) -> dict[str, Any]:
@@ -101,21 +129,12 @@ def _attachment_to_wire(attachment: t.Attachment) -> dict[str, str]:
     return wire
 
 
-def message_to_wire(typed_message: t.EmailMessage) -> dict[str, Any]:
-    message: Mapping[str, Any] = typed_message
+def _message_to_wire(message: Mapping[str, Any], fields: Sequence[tuple[str, str]]) -> dict[str, Any]:
     wire: dict[str, Any] = {"From": message["from_"], "To": _joined(message["to"])}
     for key, name in (("cc", "Cc"), ("bcc", "Bcc"), ("reply_to", "ReplyTo")):
         if key in message:
             wire[name] = _joined(message[key])
-    for key, name in (
-        ("subject", "Subject"),
-        ("html", "HtmlBody"),
-        ("text", "TextBody"),
-        ("tag", "Tag"),
-        ("metadata", "Metadata"),
-        ("track_opens", "TrackOpens"),
-        ("message_stream", "MessageStream"),
-    ):
+    for key, name in fields:
         if key in message:
             wire[name] = message[key]
     if "headers" in message:
@@ -123,6 +142,37 @@ def message_to_wire(typed_message: t.EmailMessage) -> dict[str, Any]:
     if "attachments" in message:
         wire["Attachments"] = [_attachment_to_wire(a) for a in message["attachments"]]
     return wire
+
+
+def message_to_wire(typed_message: t.EmailMessage) -> dict[str, Any]:
+    return _message_to_wire(
+        typed_message,
+        (
+            ("subject", "Subject"),
+            ("html", "HtmlBody"),
+            ("text", "TextBody"),
+            ("tag", "Tag"),
+            ("metadata", "Metadata"),
+            ("track_opens", "TrackOpens"),
+            ("message_stream", "MessageStream"),
+        ),
+    )
+
+
+def template_message_to_wire(typed_message: t.TemplateMessage) -> dict[str, Any]:
+    return _message_to_wire(
+        typed_message,
+        (
+            ("template_id", "TemplateId"),
+            ("template_alias", "TemplateAlias"),
+            ("template_model", "TemplateModel"),
+            ("tag", "Tag"),
+            ("metadata", "Metadata"),
+            ("message_stream", "MessageStream"),
+            ("inline_css", "InlineCss"),
+            ("add_to_contacts", "AddToContacts"),
+        ),
+    )
 
 
 def _agent_recipients(recipients: t.AgentRecipients) -> list[Any]:
@@ -133,7 +183,32 @@ def _agent_recipients(recipients: t.AgentRecipients) -> list[Any]:
 # --- Decoding the answer ------------------------------------------------------------------------------------
 
 #: Keys whose value is the caller's own data. Their keys are never renamed.
-_USER_DATA = frozenset({"Metadata", "metadata", "fields"})
+_USER_DATA = frozenset(
+    {
+        "Metadata",
+        "metadata",
+        "fields",
+        "properties",
+        "TemplateModel",
+        "TestRenderModel",
+        "SuggestedTemplateModel",
+        "blocks",
+        "trigger",
+        "config",
+        "scope",
+        "criteria",
+        "rule",
+        "style",
+        "list_blocks",
+        "all_blocks",
+        "goal",
+        "lanes",
+        "steps",
+        "lists",
+        "event",
+        "email",
+    }
+)
 
 
 def snake_key(key: str) -> str:
@@ -159,6 +234,13 @@ def _plain(wire: Any) -> Any:
 
 def _data(wire: Any) -> Any:
     return convert(wire["data"])
+
+
+def _generic(wire: Any) -> Any:
+    """The answer with snake_case keys. A body with ``data`` and nothing else is that ``data``."""
+    if isinstance(wire, dict) and list(wire) == ["data"]:
+        return convert(wire["data"])
+    return convert(wire)
 
 
 def _paged(wire: Any, items: str) -> Any:
@@ -262,6 +344,19 @@ def send_email(
     return Call("POST", "/email", _plain, body=message_to_wire(cast("t.EmailMessage", message)))
 
 
+def send_with_template(message: t.TemplateMessage) -> Call[t.SendResult]:
+    return Call("POST", "/email/withTemplate", _plain, body=template_message_to_wire(message))
+
+
+def send_batch_with_templates(messages: Sequence[t.TemplateMessage]) -> Call[list[t.BatchResult]]:
+    return Call(
+        "POST",
+        "/email/batchWithTemplates",
+        _batch,
+        body={"Messages": [template_message_to_wire(m) for m in messages]},
+    )
+
+
 def send_batch(messages: Sequence[t.EmailMessage]) -> Call[list[t.BatchResult]]:
     return Call(
         "POST",
@@ -353,8 +448,11 @@ def delete_suppressions(addresses: str | Sequence[str]) -> Call[list[t.Suppressi
 
 def upsert_contact(
     *,
-    email: str,
+    email: str | None,
+    user_id: str | None,
     name: str | t.Unset | None,
+    language: str | t.Unset | None,
+    subscribed: bool | None,
     fields: Mapping[str, str | int | float | None] | None,
     tags: Sequence[str] | None,
     lists: Sequence[str] | None,
@@ -363,21 +461,31 @@ def upsert_contact(
     body = _set(
         {
             "email": email,
+            "user_id": user_id,
             "fields": fields,
             "tags": tags,
             "lists": lists,
             "consent_statement": consent_statement,
+            "subscribed": subscribed,
         }
     )
     if not isinstance(name, t.Unset):
         body["name"] = name
+    if not isinstance(language, t.Unset):
+        body["language"] = language
     return Call("POST", "/contacts", _contact_upsert, body=body)
 
 
 def list_contacts(
-    *, email: str | None, limit: int | None, offset: int | None, status: str | None, tag: str | None
+    *,
+    email: str | None,
+    user_id: str | None,
+    limit: int | None,
+    offset: int | None,
+    status: str | None,
+    tag: str | None,
 ) -> Call[t.ContactList]:
-    query = _query({"email": email, "limit": limit, "offset": offset, "status": status, "tag": tag})
+    query = _query({"email": email, "user_id": user_id, "limit": limit, "offset": offset, "status": status, "tag": tag})
     return Call("GET", "/contacts", _contact_list, query=query)
 
 
@@ -389,12 +497,12 @@ def get_contact(contact_id: str) -> Call[t.Contact]:
     return Call("GET", f"/contacts/{segment(contact_id)}", _data)
 
 
-def add_contact_tag(*, email: str, tag: str) -> Call[t.Contact]:
-    return Call("POST", "/contacts/tags", _data, body={"email": email, "tag": tag})
+def add_contact_tag(*, email: str | None, user_id: str | None, tag: str) -> Call[t.Contact]:
+    return Call("POST", "/contacts/tags", _data, body=_set({"email": email, "user_id": user_id, "tag": tag}))
 
 
-def remove_contact_tag(*, email: str, tag: str) -> Call[t.Contact]:
-    return Call("POST", "/contacts/tags/remove", _data, body={"email": email, "tag": tag})
+def remove_contact_tag(*, email: str | None, user_id: str | None, tag: str) -> Call[t.Contact]:
+    return Call("POST", "/contacts/tags/remove", _data, body=_set({"email": email, "user_id": user_id, "tag": tag}))
 
 
 def list_lists() -> Call[list[t.MailingList]]:
