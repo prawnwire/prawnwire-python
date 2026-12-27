@@ -10,7 +10,7 @@ from __future__ import annotations
 import enum
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Literal, TypedDict, Union
+from typing import Any, Literal, TypedDict, Union
 
 # --- Request inputs -----------------------------------------------------------------------------------------
 
@@ -88,6 +88,34 @@ class EmailMessage(_EmailMessageRequired, total=False):
     attachments: Sequence[Attachment]
     track_opens: bool
     message_stream: MessageStream
+
+
+class _TemplateMessageRequired(TypedDict):
+    from_: str
+    to: Recipients
+    template_model: Mapping[str, Any]
+
+
+class TemplateMessage(_TemplateMessageRequired, total=False):
+    """One message of ``emails.send_batch_with_templates``.
+
+    The keys are the keyword arguments of ``emails.send_with_template``.
+
+    Give ``template_id`` or ``template_alias``. The keys of ``template_model`` are yours and are never renamed.
+    """
+
+    template_id: int
+    template_alias: str
+    cc: Recipients
+    bcc: Recipients
+    reply_to: Recipients
+    headers: HeadersInput
+    tag: str
+    metadata: Mapping[str, str]
+    attachments: Sequence[Attachment]
+    message_stream: str
+    inline_css: bool
+    add_to_contacts: bool
 
 
 class _AgentAddressInputRequired(TypedDict):
@@ -312,6 +340,7 @@ class Consent(TypedDict):
 class _ContactRequired(TypedDict):
     id: str
     email: str
+    user_id: str | None
     name: str | None
     status: str
     tags: list[str]
@@ -322,6 +351,7 @@ class _ContactRequired(TypedDict):
 
 
 class Contact(_ContactRequired, total=False):
+    language: str | None
     lists: list[str]
 
 

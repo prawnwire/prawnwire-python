@@ -57,6 +57,8 @@ def prepare(config: Config, call: _calls.Call[Any], *, accept: str = "applicatio
     if call.query:
         url = f"{url}?{_calls.encode_query(call.query)}"
     headers = {"Authorization": f"Bearer {config.api_key}", "Accept": accept, "User-Agent": USER_AGENT}
+    if call.headers:
+        headers.update(call.headers)
     content: bytes | None = None
     if call.body is not None:
         headers["Content-Type"] = "application/json"
